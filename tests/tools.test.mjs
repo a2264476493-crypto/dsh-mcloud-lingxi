@@ -4,6 +4,7 @@ import { extractToolCalls, createMarkerSplitter, renderToolManual } from '../src
 import { contentToText, buildHistoryText } from '../src/prompt.js'
 
 const globTool = { name: 'glob', description: 'find files', parameters: { type: 'object', properties: { pattern: { type: 'string' } } } }
+const webTool = { name: 'web_search', description: 'search', parameters: { type: 'object', properties: { queries: { type: 'array' } } } }
 
 test('历史里的中文叙述式工具调用能被解析成标准调用，且正文不残留', () => {
   const r = extractToolCalls('我先读一下\n【工具调用 name=glob】{"pattern":"**/package.json"}', [globTool])
@@ -47,4 +48,32 @@ test('历史渲染使用规范 <tool_call> 格式', () => {
 
 test('工具手册含禁止叙述式的硬约束', () => {
   assert.match(renderToolManual([globTool]), /严禁把工具调用写成/)
+})
+
+test('兼容「工具名: {json}」内联调用写法', () => {
+  const r = extractToolCalls('我先看看\nglob: {"pattern":"**/*.png","opts":{"deep":true}}\n就这样', [globTool])
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].name, 'glob')
+  const args = JSON.parse(r.calls[0].arguments)
+  assert.equal(args.pattern, '**/*.png')
+  assert.equal(args.opts.deep, true)
+  assert.ok(!r.text.includes('glob:'))
+})
+
+test('解析 DeepSeek 原生 DSML 工具标记', () => {
+  const dsml = '<|DSML|calls><|DSML|invoke name="web_search"><|DSML|parameter name="arguments" string="false">{"queries":["a","b"]}</|DSML|parameter></|DSML|invoke></|DSML|calls>'
+  const r = extractToolCalls(dsml, [webTool])
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].name, 'web_search')
+  assert.deepEqual(JSON.parse(r.calls[0].arguments), { queries: ['a', 'b'] })
+  assert.ok(!r.text.includes('DSML'))
+})
+
+test('解析带空格的 DSML 变体', () => {
+  const dsml = '< | | DSML | | calls>< | | DSML | | invoke name="web_search">< | | DSML | | parameter name="arguments" string="false">{"queries":["x"]}</ | | DSML | | parameter></ | | DSML | | invoke></ | | DSML | | calls>'
+  const r = extractToolCalls(dsml, [webTool])
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].name, 'web_search')
+  assert.deepEqual(JSON.parse(r.calls[0].arguments), { queries: ['x'] })
+  assert.ok(!r.text.includes('DSML'))
 })

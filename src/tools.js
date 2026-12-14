@@ -98,6 +98,8 @@ export function createMarkerSplitter({ enabled = true } = {}) {
     || '<tool_calls>'.startsWith(tail)
     || '<invoke'.startsWith(tail)
     || CJK_MARKER_OPEN.startsWith(tail)
+    || '<|DSML'.startsWith(tail)
+    || '<｜DSML'.startsWith(tail)
 
   return {
     push(accumulated) {
@@ -109,7 +111,7 @@ export function createMarkerSplitter({ enabled = true } = {}) {
         return delta
       }
       if (markerIndex < 0) {
-        const candidates = [MARKER_OPEN, '<tool_call', '<tool_calls>', '<invoke', CJK_MARKER_OPEN]
+        const candidates = [MARKER_OPEN, '<tool_call', '<tool_calls>', '<invoke', CJK_MARKER_OPEN, '<|DSML', '<｜DSML']
           .map((marker) => full.indexOf(marker))
           .filter((index) => index >= 0)
         if (candidates.length) markerIndex = Math.min(...candidates)
@@ -212,10 +214,31 @@ function stripMarkup(text) {
     .replace(TOOL_CALL_PATTERN, '')
     .replace(INVOKE_PATTERN, '')
     .replace(WRAPPER_PATTERN, '')
+    .replace(/<\|DSML\|[^>]*>/gi, '')
     .replace(/【工具调用\s+name\s*=[^】]*】\s*(?:\{[\s\S]*?\})?/g, '')
     .replace(/```[a-zA-Z0-9_-]*\s*```/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+/** Escape one literal for use inside a RegExp. */
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Normalise DeepSeek's native DSML markup into a stable shape.
+ *
+ * Models sometimes emit `<｜DSML｜invoke …>` (fullwidth bars, or with spaces
+ * between the bars) as plain text. Normalising first lets one set of regexes
+ * handle every spelling.
+ */
+function normalizeDsml(text) {
+  return String(text)
+    .replace(/｜/g, '|')
+    .replace(/\s*\|\s*/g, '|')
+    .replace(/\|\|\s*DSML\s*\|\|/gi, '|DSML|')
+    .replace(/\|\s*DSML\s*\|/gi, '|DSML|')
 }
 
 /**
@@ -229,12 +252,19 @@ function stripMarkup(text) {
  * @returns the calls, the prose with markers removed, and rejections.
  */
 export function extractToolCalls(text, tools) {
-  const source = String(text ?? '')
+  const raw = String(text ?? '')
+  const isDsml = /DSML/i.test(raw)
+  const source = isDsml ? normalizeDsml(raw) : raw
   const names = new Set((tools ?? []).map((tool) => tool?.name).filter(Boolean))
+  // 有些模型会把调用写成「工具名: {json}」（如 `glob: {"pattern":"**/*.png"}`）。
+  // 这里预先探测一下，避免被下面的快速返回短路掉。
+  const hasInlineCall = [...names].some((name) => new RegExp(`^\\s*${escapeRegExp(name)}\\s*:\\s*\\{`, 'm').test(source))
   if (!names.size
     || (!source.includes('<tool_call')
       && !source.includes('<invoke')
-      && !source.includes(CJK_MARKER_OPEN))) {
+      && !source.includes(CJK_MARKER_OPEN)
+      && !hasInlineCall
+      && !isDsml)) {
     return { calls: [], text: stripMarkup(source), rejected: [] }
   }
 
@@ -332,6 +362,48 @@ export function extractToolCalls(text, tools) {
     const cutEnd = jsonStart >= 0 && body ? jsonStart + body.length : cjk.index + cjk[0].length
     remaining = remaining.slice(0, cjk.index) + remaining.slice(cutEnd)
   }
+
+  // 兼容「工具名: {json}」这种内联写法。只认当前可用工具名 + 合法 JSON 对象，
+  // 避免把普通叙述（尤其带冒号的句子）误判成工具调用。
+  const keptLines = []
+  for (const line of remaining.split('\n')) {
+    const inline = /^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*:\s*(\{.*\})\s*$/.exec(line)
+    if (inline && names.has(inline[1])) {
+      const parsed = parseJsonObject(inline[2])
+      if (parsed) {
+        addCall(inline[1], parsed.arguments ?? parsed.args ?? parsed.parameters ?? parsed)
+        continue
+      }
+    }
+    keptLines.push(line)
+  }
+  remaining = keptLines.join('\n')
+
+  // DSML: DeepSeek's native tool markup, sometimes emitted as plain text.
+  const DSML_INVOKE = /<\|DSML\|invoke\s+name="([^"]*)"[^>]*>([\s\S]*?)<\/\|DSML\|invoke>/gi
+  let dsmlInvoke
+  while ((dsmlInvoke = DSML_INVOKE.exec(remaining))) {
+    const name = (dsmlInvoke[1] || '').trim()
+    const body = dsmlInvoke[2] || ''
+    const args = {}
+    const DSML_PARAM = /<\|DSML\|parameter\s+name="([^"]*)"[^>]*>([\s\S]*?)<\/\|DSML\|parameter>/gi
+    let param
+    while ((param = DSML_PARAM.exec(body))) args[param[1]] = parameterValue(param[2])
+    const keys = Object.keys(args)
+    if (keys.length === 1 && args.arguments && typeof args.arguments === 'object') {
+      // DSML wraps the whole argument object in one `arguments` parameter.
+      addCall(name, args.arguments)
+    } else if (keys.length) {
+      addCall(name, args)
+    } else {
+      const parsed = parseJsonObject(body)
+      if (parsed) addCall(name || parsed.name, parsed.arguments ?? parsed.args ?? parsed)
+      else rejected.push(`${name || '(无名)'}：DSML 参数无法解析`)
+    }
+    remaining = remaining.replace(dsmlInvoke[0], '')
+  }
+  remaining = remaining.replace(/<\|DSML\|calls>[\s\S]*?<\/\|DSML\|calls>/gi, '')
+  remaining = remaining.replace(/<\|DSML\|[^>]*>/gi, '')
 
   return { calls, text: stripMarkup(remaining), rejected }
 }
