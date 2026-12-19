@@ -91,6 +91,13 @@ export function createMarkerSplitter({ enabled = true } = {}) {
   let full = ''
   let emitted = 0
   let markerIndex = -1
+  /** Marker offsets already proven to be prose; never lock onto them again. */
+  const released = new Set()
+  /** A real marker is followed by a JSON body or a closing tag soon. */
+  const looksLikeRealMarker = (text, index) => {
+    const tail = text.slice(index)
+    return tail.includes('{') || tail.includes('</')
+  }
 
   const isMarkerPrefix = (tail) =>
     MARKER_OPEN.startsWith(tail)
@@ -113,8 +120,14 @@ export function createMarkerSplitter({ enabled = true } = {}) {
       if (markerIndex < 0) {
         const candidates = [MARKER_OPEN, '<tool_call', '<tool_calls>', '<invoke', CJK_MARKER_OPEN, '<|DSML', '<｜DSML']
           .map((marker) => full.indexOf(marker))
-          .filter((index) => index >= 0)
+          .filter((index) => index >= 0 && !released.has(index))
         if (candidates.length) markerIndex = Math.min(...candidates)
+      }
+      // A candidate that grows into ordinary prose (e.g. the model explaining
+      // 【工具调用】) must be released instead of holding the rest forever.
+      if (markerIndex >= 0 && full.length - markerIndex > 48 && !looksLikeRealMarker(full, markerIndex)) {
+        released.add(markerIndex)
+        markerIndex = -1
       }
       let safeEnd = markerIndex >= 0 ? markerIndex : full.length
       if (markerIndex < 0) {
@@ -131,6 +144,8 @@ export function createMarkerSplitter({ enabled = true } = {}) {
       return delta
     },
     flush() {
+      // Never swallow prose that merely mentions a marker.
+      if (enabled && markerIndex >= 0 && !looksLikeRealMarker(full, markerIndex)) markerIndex = -1
       const safeEnd = enabled && markerIndex >= 0 ? markerIndex : full.length
       if (safeEnd <= emitted) return ''
       const delta = full.slice(emitted, safeEnd)

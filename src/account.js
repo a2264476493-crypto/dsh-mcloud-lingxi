@@ -37,8 +37,8 @@ const CACHE_LIMIT = 200
 /** The account catalogue holds 28 models; only the whitelist of ~13 answers. */
 const FALLBACK_MODELS = [
   { code: 'blian_qwen38_max', name: 'Qwen3.8-Max', thinking: true },
-  { code: 'huoshan_deepseek_v4_1_flash', name: 'DeepSeek-V4.1-Flash', thinking: true, vision: true },
-  { code: 'huoshan_glm_5_3', name: 'GLM-5.3', thinking: true },
+  { code: 'huoshan_deepseek_v4_1_flash', name: 'DeepSeek-V4.1-Flash', thinking: false, vision: true },
+  { code: 'huoshan_glm_5_3', name: 'GLM-5.3', thinking: false },
   { code: 'blian_qwen38_flash', name: 'Qwen3.8-Flash', thinking: true },
   { code: 'blian_deepseek_v4_pro', name: 'DeepSeek-V4-Pro', thinking: true },
   { code: 'blian_deepseek_v4_flash', name: 'DeepSeek-V4-Flash', thinking: true },
@@ -48,7 +48,7 @@ const FALLBACK_MODELS = [
   { code: 'vlm_huoshan_2_0_lite_thinking_vision', name: '豆包-2.0-Lite', thinking: true, vision: true },
   { code: 'vlm_huoshan_2_0_mini_thinking_vision', name: '豆包-2.0-Mini', thinking: true, vision: true },
   { code: 'moma_glm_5_2', name: 'GLM-5.2', thinking: true },
-  { code: 'jiutian', name: '九天大模型', thinking: true },
+  { code: 'jiutian', name: '九天大模型', thinking: false },
 ]
 
 const userIdCache = new Map()

@@ -77,3 +77,15 @@ test('解析带空格的 DSML 变体', () => {
   assert.deepEqual(JSON.parse(r.calls[0].arguments), { queries: ['x'] })
   assert.ok(!r.text.includes('DSML'))
 })
+
+test('splitter releases prose that merely mentions the marker', () => {
+  const s = createMarkerSplitter({ enabled: true })
+  const prose = '我会用【工具调用】的格式来说明，但这次不调用。'
+  assert.equal(s.push(prose) + s.flush(), prose)
+})
+
+test('splitter still holds a real marker body', () => {
+  const s = createMarkerSplitter({ enabled: true })
+  const out = s.push('前文<tool_call>{"name":"x","arguments":{}}') + s.flush()
+  assert.equal(out, '前文')
+})

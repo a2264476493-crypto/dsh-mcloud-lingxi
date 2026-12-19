@@ -586,9 +586,9 @@ export class MCloudAdapter extends LlmAdapter {
         provider,
         id: model.code,
         name: labelledModelName(model, model.code),
-        // 实测：灵犀云端把所有图片统一交给服务端视觉（多为火山引擎）处理，与聊天模型无关，
-        // 所以图片输入对所有对话模型开放，宿主才会把像素交给灵犀而不是占位。
-        inputModalities: ['text', 'image'],
+        // Only models the upstream catalogue marks as native-multimodal declare
+        // image input (review: don't widen this past the account metadata).
+        inputModalities: (model.vision || this.visionOf?.(model.code, model.name)) ? ['text', 'image'] : ['text'],
       }))
   }
 
@@ -629,7 +629,7 @@ export class MCloudAdapter extends LlmAdapter {
       provider,
       id: model,
       name: labelledModelName(entry, model),
-      inputModalities: ['text', 'image'],
+      inputModalities: (entry?.vision || this.visionOf?.(model, entry?.name)) ? ['text', 'image'] : ['text'],
       context: { contextWindow: contextWindowOf(entry) },
       ...supportsThinking ? { reasoning: REASONING_LEVELS } : {},
     }

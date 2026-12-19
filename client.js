@@ -126,7 +126,7 @@ window.__ModuleLoader__.load({
         tabModels: '模型',
         tabDisplay: '显示',
         modelsSelected: '已选 {selected} / {total}',
-        modelsOnlyEnabled: '仅勾选的模型会出现在 DSH 模型选择器里；全选等于不限制。图片输入对所有模型开放（云端视觉处理，通常由火山引擎完成）。',
+        modelsOnlyEnabled: '仅勾选的模型会出现在 DSH 模型选择器里；全选等于不限制。图片输入只对上游标记为原生多模态的模型开放（与账号元数据一致）。',
         modelsAllSelect: '全选',
         capThinking: '可思考',
         capSearch: '联网',
@@ -192,7 +192,7 @@ window.__ModuleLoader__.load({
         tabModels: 'Models',
         tabDisplay: 'Display',
         modelsSelected: '{selected} / {total} selected',
-        modelsOnlyEnabled: 'Only checked models appear in the DSH model picker; select all means no limit. Image input is available on every model (cloud-side vision, usually Volcano Engine).',
+        modelsOnlyEnabled: 'Only checked models appear in the DSH model picker; select all means no limit. Image input is offered only for models the account marks as native multimodal.',
         modelsAllSelect: 'Select all',
         capThinking: 'Thinking',
         capSearch: 'Search',
@@ -580,7 +580,7 @@ window.__ModuleLoader__.load({
           })
           const list = Array.isArray(next.models) ? next.models : []
           const enabledIds = list.filter((model) => model.enabled !== false).map((model) => model.id)
-          setModelDraft(list.length > 0 && enabledIds.length === list.length ? [] : enabledIds)
+          setModelDraft(enabledIds)
         } catch (reason) {
           setSettingsMessage({ kind: 'error', text: fill(t('readFailed'), { reason: dockErrorMessage(reason) }) })
         }
@@ -625,11 +625,14 @@ window.__ModuleLoader__.load({
         setSettingsBusy('models')
         setSettingsMessage(null)
         try {
-          const allSelected = (statusData?.models || []).length > 0 && modelDraft.length === 0
+          const total = (statusData?.models || []).length
+          // An empty array means "every model" upstream, so send [] only when
+          // every model is literally selected; [] is never the empty selection.
+          const allSelected = total > 0 && modelDraft.length === total
           const result = await postJson(ENABLED_MODELS_ROUTE, { enabledModels: allSelected ? [] : modelDraft })
           setStatusData((current) => ({
             ...current,
-            models: (current?.models || []).map((model) => ({ ...model, enabled: modelDraft.length === 0 || modelDraft.includes(model.id) })),
+            models: (current?.models || []).map((model) => ({ ...model, enabled: modelDraft.includes(model.id) })),
             writable: result.writable,
           }))
           setSettingsMessage({ kind: 'ok', text: t('modelsSaved') })
@@ -859,7 +862,7 @@ window.__ModuleLoader__.load({
             disabled: !writable || settingsBusy === 'dock',
             onClick: () => void saveDock(),
           }, settingsBusy === 'dock' ? t('saving') : t('save'))))
-      const selectedCount = modelDraft.length === 0 ? models.length : modelDraft.filter((id) => models.some((model) => model.id === id)).length
+      const selectedCount = modelDraft.filter((id) => models.some((model) => model.id === id)).length
       const modelSettings = h('section', { className: 'mcloud-panel mcloud-credits-settings', 'aria-label': t('modelsTitle') },
         h('div', { className: 'mcloud-models-head' },
           h('div', { className: 'mcloud-settings-heading' },
@@ -871,16 +874,13 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'mcloud-model-list' }, models.map((model) => h('label', { key: model.id, className: 'mcloud-model-row' },
             h('input', {
               type: 'checkbox',
-              checked: modelDraft.length === 0 || modelDraft.includes(model.id),
+              checked: modelDraft.includes(model.id),
               disabled: !writable || settingsBusy === 'models',
               onChange: (event) => {
                 const checked = event.target.checked
-                setModelDraft((value) => {
-                  const selected = value.length === 0 ? models.map((entry) => entry.id) : value
-                  return checked
-                    ? Array.from(new Set([...selected, model.id]))
-                    : selected.filter((id) => id !== model.id)
-                })
+                setModelDraft((value) => (checked
+                  ? Array.from(new Set([...value, model.id]))
+                  : value.filter((id) => id !== model.id)))
               },
             }),
             h('span', { className: 'mcloud-model-main' },
@@ -904,7 +904,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'mcloud-button',
             disabled: !writable || models.length === 0 || selectedCount === models.length || settingsBusy === 'models',
-            onClick: () => setModelDraft([]),
+            onClick: () => setModelDraft(models.map((entry) => entry.id)),
           }, t('modelsAllSelect')),
           h('button', {
             type: 'button',
